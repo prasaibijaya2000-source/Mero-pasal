@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowRight, KeyRound, Network, ShieldCheck } from "lucide-react";
+import { ArrowRight, KeyRound, ShieldCheck, Wifi } from "lucide-react";
 import { AdminDashboard } from "./components/admin/AdminDashboard";
 import { MART } from "./data/martData";
 import type {
@@ -20,7 +20,9 @@ import type {
 } from "./types/pos";
 import {
   api,
+  getLanServerUrl,
   setAuthToken,
+  setLanServerUrl,
   type BackupStatusResponse,
   type LanInfoResponse,
 } from "./utils/api";
@@ -36,6 +38,21 @@ export default function AdminApp() {
   const [envManaged, setEnvManaged] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
   const [loadingData, setLoadingData] = useState(false);
+
+  // Shared Backend API server configuration
+  const [serverUrl, setServerUrl] = useState<string>(() => getLanServerUrl());
+  const [serverInput, setServerInput] = useState<string>(() => getLanServerUrl());
+  const [showServerConfig, setShowServerConfig] = useState(false);
+  const [serverConnected, setServerConnected] = useState<boolean | null>(null);
+
+  // Multi-tenant shop targeting
+  const [shopCode, setShopCode] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      const param = new URLSearchParams(window.location.search).get("shopCode");
+      if (param) return param.trim().toUpperCase();
+    }
+    return "MART-1001";
+  });
 
   // Login / First-run setup form state
   const [loginMode, setLoginMode] = useState<"credentials" | "pin">("credentials");
@@ -69,26 +86,46 @@ export default function AdminApp() {
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2400);
   }, []);
 
+  const loadAuthStatus = useCallback(async (targetCode: string) => {
+    setCheckingAuth(true);
+    setAuthError("");
+    try {
+      const [status, lan] = await Promise.all([
+        api.authStatus(targetCode),
+        api.lanInfo(),
+      ]);
+      setNeedsSetup(status.needsSetup);
+      setEnvManaged(status.envManaged);
+      setLanInfo(lan);
+      setServerConnected(true);
+    } catch (err) {
+      setServerConnected(false);
+      setAuthError(err instanceof Error ? err.message : "Failed to reach backend server.");
+    } finally {
+      setCheckingAuth(false);
+    }
+  }, []);
+
+  const handleSaveServerUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const nextUrl = setLanServerUrl(serverInput);
+      setServerUrl(nextUrl);
+      setServerInput(nextUrl);
+      setShowServerConfig(false);
+      await loadAuthStatus(shopCode);
+      notify(`Connected to backend ${nextUrl}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Invalid backend URL", "error");
+    }
+  };
+
   useEffect(() => {
-    let active = true;
-    Promise.all([api.authStatus(), api.lanInfo()])
-      .then(([status, lan]) => {
-        if (!active) return;
-        setNeedsSetup(status.needsSetup);
-        setEnvManaged(status.envManaged);
-        setLanInfo(lan);
-      })
-      .catch((err) => {
-        if (!active) return;
-        setAuthError(err instanceof Error ? err.message : "Failed to reach local server.");
-      })
-      .finally(() => {
-        if (active) setCheckingAuth(false);
-      });
+    void loadAuthStatus(shopCode);
     return () => {
-      active = false;
       if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const refreshAllAdminData = useCallback(async () => {
@@ -135,6 +172,7 @@ export default function AdminApp() {
     setSubmittingAuth(true);
     try {
       const res = await api.setupAdmin({
+        shopCode: shopCode.trim().toUpperCase() || "MART-1001",
         username,
         displayName,
         password,
@@ -157,10 +195,11 @@ export default function AdminApp() {
     setAuthError("");
     setSubmittingAuth(true);
     try {
+      const targetShop = shopCode.trim().toUpperCase() || "MART-1001";
       const res = await api.loginAdmin(
         loginMode === "pin"
-          ? { mode: "pin", pin }
-          : { mode: "credentials", username, password }
+          ? { mode: "pin", shopCode: targetShop, pin }
+          : { mode: "credentials", shopCode: targetShop, username, password }
       );
       setAdmin(res.admin);
       setPassword("");
@@ -343,6 +382,7 @@ export default function AdminApp() {
       <>
         <AdminDashboard
           admin={admin}
+          shopCode={shopCode}
           inventory={inventory}
           bills={bills}
           vendors={vendors}
@@ -368,7 +408,7 @@ export default function AdminApp() {
         />
         {loadingData && (
           <div className="sr-only" aria-live="polite">
-            Syncing local LAN database…
+            Syncing store records…
           </div>
         )}
         {toastNode}
@@ -387,14 +427,14 @@ export default function AdminApp() {
             {MART.name} · Admin Console
           </h1>
           <p className="text-slate-300 text-sm mt-1">
-            Main Server Back-Office · {MART.city}
+            Store Back-Office · {MART.city}
           </p>
         </div>
 
         <div className="bg-white rounded-xl border border-slate-200 shadow-2xl p-6">
           {checkingAuth ? (
             <p className="text-sm text-slate-500 text-center py-6">
-              Connecting to local LAN server…
+              Connecting to store server…
             </p>
           ) : needsSetup ? (
             <form onSubmit={handleSetupSubmit} className="space-y-3.5">
@@ -407,8 +447,34 @@ export default function AdminApp() {
                     First-Run Admin Setup
                   </h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    Claim the Admin password for this local LAN server
+                    Claim the Admin password for this shop
                   </p>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="setup-shop-code"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Shop Code
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="setup-shop-code"
+                    value={shopCode}
+                    onChange={(e) => setShopCode(e.target.value.toUpperCase())}
+                    required
+                    placeholder="MART-1001"
+                    className="flex-1 min-h-[40px] rounded-lg border border-slate-200 focus:border-emerald-600 outline-none px-3 text-sm font-mono text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void loadAuthStatus(shopCode)}
+                    className="px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  >
+                    Load
+                  </button>
                 </div>
               </div>
 
@@ -511,8 +577,34 @@ export default function AdminApp() {
                   <p className="text-xs text-slate-500 mt-0.5">
                     {envManaged
                       ? "Credentials managed via server secrets"
-                      : "Authenticated local server session"}
+                      : "Authenticated store session"}
                   </p>
+                </div>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="login-shop-code"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Shop Code
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="login-shop-code"
+                    value={shopCode}
+                    onChange={(e) => setShopCode(e.target.value.toUpperCase())}
+                    required
+                    placeholder="MART-1001"
+                    className="flex-1 min-h-[40px] rounded-lg border border-slate-200 focus:border-emerald-600 outline-none px-3 text-sm font-mono text-slate-900"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void loadAuthStatus(shopCode)}
+                    className="px-3 rounded-lg border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-slate-700"
+                  >
+                    Switch
+                  </button>
                 </div>
               </div>
 
@@ -618,12 +710,54 @@ export default function AdminApp() {
             </form>
           )}
 
-          <div className="mt-5 pt-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-            <a href="/" className="inline-flex items-center gap-1.5 font-semibold text-slate-700 hover:text-emerald-700">
-              <Network className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>LAN App Launcher</span>
-            </a>
-            {lanInfo && <span className="font-mono">Port {lanInfo.port}</span>}
+          <div className="mt-5 pt-4 border-t border-slate-100 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-semibold text-slate-700">
+                <Wifi
+                  className={`h-3.5 w-3.5 ${
+                    serverConnected ? "text-emerald-600" : "text-rose-600"
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {serverConnected === null
+                    ? "Checking backend…"
+                    : serverConnected
+                    ? "Backend API Connected"
+                    : "Backend Unreachable"}
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowServerConfig((v) => !v)}
+                className="font-semibold text-emerald-700 hover:underline"
+              >
+                {showServerConfig ? "Hide Server URL" : "Configure Server URL"}
+              </button>
+            </div>
+
+            {showServerConfig ? (
+              <form onSubmit={handleSaveServerUrl} className="flex gap-2">
+                <input
+                  aria-label="Shared backend API server URL"
+                  value={serverInput}
+                  onChange={(e) => setServerInput(e.target.value)}
+                  placeholder="http://192.168.1.100:4000"
+                  className="flex-1 min-w-0 min-h-[36px] rounded-lg border border-slate-200 px-2.5 text-xs font-mono text-slate-900 outline-none focus:border-emerald-600"
+                />
+                <button
+                  type="submit"
+                  className="min-h-[36px] rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold px-3 whitespace-nowrap"
+                >
+                  Connect
+                </button>
+              </form>
+            ) : (
+              <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500">
+                <span className="truncate">API: {serverUrl}</span>
+                {lanInfo && <span className="shrink-0">Port {lanInfo.port}</span>}
+              </div>
+            )}
           </div>
         </div>
       </div>

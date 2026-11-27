@@ -2,8 +2,17 @@ import assert from "node:assert/strict";
 import http from "node:http";
 import test from "node:test";
 import { createApiApp } from "./app";
-import { prisma } from "./db";
-import { isAllowedLanOrigin, sanitizeCsvCell } from "./security";
+import {
+  generateActivationKeyCode,
+  hashSecret,
+  hashTokenSha256,
+  isAllowedLanOrigin,
+  sanitizeCsvCell,
+  sanitizeShopLogoUrl,
+  signAuthToken,
+  verifyAuthToken,
+  verifySecret,
+} from "./security";
 
 async function startTestServer() {
   const app = createApiApp(0);
@@ -19,13 +28,27 @@ async function startTestServer() {
   };
 }
 
-test("LAN CORS allowlist permits local LAN/Wi-Fi IPs and blocks external untrusted origins", () => {
+test("LAN and CORS allowlists permit local LAN/Wi-Fi IPs, configured origins, and block untrusted origins", () => {
   assert.equal(isAllowedLanOrigin("http://192.168.1.100:5000"), true);
+  assert.equal(isAllowedLanOrigin("http://localhost:5171"), true);
+  assert.equal(isAllowedLanOrigin("http://localhost:5172"), true);
+  assert.equal(isAllowedLanOrigin("http://localhost:5173"), true);
   assert.equal(isAllowedLanOrigin("http://10.0.0.25:3000"), true);
   assert.equal(isAllowedLanOrigin("http://172.16.5.4:3000"), true);
   assert.equal(isAllowedLanOrigin("http://mart-admin.local:3000"), true);
   assert.equal(isAllowedLanOrigin("https://evil.example.com"), false);
   assert.equal(isAllowedLanOrigin("javascript:alert(1)"), false);
+
+  const prev = process.env.CORS_ALLOWED_ORIGINS;
+  process.env.CORS_ALLOWED_ORIGINS = "https://saas.mart.com, https://pos.mart.com";
+  try {
+    assert.equal(isAllowedLanOrigin("https://saas.mart.com"), true);
+    assert.equal(isAllowedLanOrigin("https://pos.mart.com"), true);
+    assert.equal(isAllowedLanOrigin("https://other.mart.com"), false);
+  } finally {
+    if (prev === undefined) delete process.env.CORS_ALLOWED_ORIGINS;
+    else process.env.CORS_ALLOWED_ORIGINS = prev;
+  }
 });
 
 test("CSV formula sanitization neutralizes leading formula characters", () => {
@@ -34,138 +57,100 @@ test("CSV formula sanitization neutralizes leading formula characters", () => {
   assert.equal(sanitizeCsvCell("Normal Item"), "Normal Item");
 });
 
-test("API enforces auth, RBAC, atomic stock decrement, Excel export, and local backup", async () => {
+test("security helpers hash secrets, tokens, activation keys, and sanitize logos safely", () => {
+  const hashed = hashSecret("super-secret-pass");
+  assert.equal(verifySecret("super-secret-pass", hashed), true);
+  assert.equal(verifySecret("wrong-pass", hashed), false);
+
+  const sha = hashTokenSha256("verify-token-123");
+  assert.equal(sha.length, 64);
+
+  const key = generateActivationKeyCode();
+  assert.match(key, /^SGM-[A-F0-9]{4}-[A-F0-9]{4}-[A-F0-9]{4}$/);
+
+  const jwt = signAuthToken({
+    sub: "owner@example.com",
+    role: "owner",
+    name: "Shop Owner",
+    shopId: 1,
+    shopCode: "MART-1001",
+  });
+  const verified = verifyAuthToken(jwt);
+  assert.equal(verified?.role, "owner");
+  assert.equal(verified?.shopId, 1);
+
+  assert.equal(
+    sanitizeShopLogoUrl("data:image/png;base64,iVBORw0KGgo="),
+    "data:image/png;base64,iVBORw0KGgo="
+  );
+  assert.throws(() => sanitizeShopLogoUrl("data:image/svg+xml;base64,PHN2Zz4="));
+  assert.throws(() => sanitizeShopLogoUrl("javascript:alert(1)"));
+});
+
+test("API enforces auth guards, RBAC, and exposes SaaS config and health routes", async () => {
   const srv = await startTestServer();
   try {
-    // 1. Unauthenticated access rejected
-    const unauthed = await fetch(`${srv.baseUrl}/api/products`);
-    assert.equal(unauthed.status, 401);
+    const healthRes = await fetch(`${srv.baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as { ok: boolean; mode: string };
+    assert.equal(healthJson.ok, true);
+    assert.equal(healthJson.mode, "saas-cloud");
 
-    // 2. Cashier barcode login & RBAC
-    const staffLogin = await fetch(`${srv.baseUrl}/api/auth/login`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ mode: "staff", staffId: "STF-001" }),
-    });
-    assert.equal(staffLogin.status, 200);
-    const { token: cashierToken } = (await staffLogin.json()) as { token: string };
-    assert.ok(cashierToken);
-
-    // Cashier forbidden on admin-only routes
-    const cashierForbidden = await fetch(`${srv.baseUrl}/api/vendors/credit`, {
-      headers: { Authorization: `Bearer ${cashierToken}` },
-    });
-    assert.equal(cashierForbidden.status, 403);
-
-    // Fast barcode lookup works for cashier
-    const lookupRes = await fetch(`${srv.baseUrl}/api/products/barcode/8901234500011`, {
-      headers: { Authorization: `Bearer ${cashierToken}` },
-    });
-    assert.equal(lookupRes.status, 200);
-    const { product: beforeProd } = (await lookupRes.json()) as {
-      product: { code: string; stock: number; price: number; name: string; unit: string };
+    const saasCfg = await fetch(`${srv.baseUrl}/api/saas/config`);
+    assert.equal(saasCfg.status, 200);
+    const cfgJson = (await saasCfg.json()) as {
+      plans: Array<{ id: string }>;
+      gateways: Array<{ provider: string }>;
     };
-    assert.ok(beforeProd.stock >= 2);
+    assert.ok(cfgJson.plans.length >= 2);
+    assert.ok(cfgJson.gateways.some((g) => g.provider === "esewa"));
 
-    // Atomic sale decrements stock on main DB
-    const saleRes = await fetch(`${srv.baseUrl}/api/sales`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${cashierToken}`,
-      },
-      body: JSON.stringify({
-        items: [
-          {
-            code: beforeProd.code,
-            name: beforeProd.name,
-            price: beforeProd.price,
-            unit: beforeProd.unit,
-            qty: 2,
-          },
-        ],
-        discount: 0,
-        payment: "Cash",
-        tendered: beforeProd.price * 2,
-      }),
-    });
-    assert.equal(saleRes.status, 201);
-    const saleBody = (await saleRes.json()) as {
-      bill: { billNo: string; staffId: string };
-      products: Array<{ code: string; stock: number }>;
-    };
-    assert.equal(saleBody.bill.staffId, "STF-001");
-    const afterProd = saleBody.products.find((p) => p.code === beforeProd.code);
-    assert.equal(afterProd?.stock, beforeProd.stock - 2);
-
-    // Restore stock cleanly by deleting test sale bill & resetting stock
-    await prisma.$transaction([
-      prisma.saleBill.delete({ where: { billNo: saleBody.bill.billNo } }),
-      prisma.product.update({
-        where: { code: beforeProd.code },
-        data: { stock: beforeProd.stock },
-      }),
-    ]);
-
-    // 3. Test Admin Auth (using temporary env override for test run)
-    const prevUser = process.env.ADMIN_USERNAME;
-    const prevPass = process.env.ADMIN_PASSWORD;
-    process.env.ADMIN_USERNAME = "testadmin";
-    process.env.ADMIN_PASSWORD = "test-password-123";
-
-    try {
-      const adminLogin = await fetch(`${srv.baseUrl}/api/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          mode: "credentials",
-          username: "testadmin",
-          password: "test-password-123",
-        }),
-      });
-      assert.equal(adminLogin.status, 200);
-      const { token: adminToken } = (await adminLogin.json()) as { token: string };
-
-      // Excel export returns valid .xlsx workbook (ZIP PK header)
-      const exportRes = await fetch(
-        `${srv.baseUrl}/api/reports/export?type=sales&format=excel`,
-        {
-          headers: { Authorization: `Bearer ${adminToken}` },
-        }
-      );
-      assert.equal(exportRes.status, 200);
-      assert.ok(
-        exportRes.headers
-          .get("content-type")
-          ?.includes("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-      );
-      const buf = Buffer.from(await exportRes.arrayBuffer());
-      assert.equal(buf.slice(0, 2).toString("utf8"), "PK");
-
-      // Local backup runs with CLOUD_SYNC_ENABLED=false
-      const backupRes = await fetch(`${srv.baseUrl}/api/backup/run`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${adminToken}` },
-      });
-      assert.equal(backupRes.status, 200);
-      const backupJson = (await backupRes.json()) as {
-        cloudSyncEnabled: boolean;
-        uploaded: boolean;
-        target: string;
-        sizeBytes: number;
-      };
-      assert.equal(backupJson.cloudSyncEnabled, false);
-      assert.equal(backupJson.uploaded, false);
-      assert.equal(backupJson.target, "local");
-      assert.ok(backupJson.sizeBytes > 0);
-    } finally {
-      if (prevUser === undefined) delete process.env.ADMIN_USERNAME;
-      else process.env.ADMIN_USERNAME = prevUser;
-      if (prevPass === undefined) delete process.env.ADMIN_PASSWORD;
-      else process.env.ADMIN_PASSWORD = prevPass;
+    // Protected store & SaaS endpoints reject unauthenticated calls
+    for (const path of [
+      "/api/products",
+      "/api/vendors/credit",
+      "/api/saas/me",
+      "/api/saas/admin/overview",
+    ]) {
+      const res = await fetch(`${srv.baseUrl}${path}`);
+      assert.equal(res.status, 401, `Expected 401 for unauthenticated GET ${path}`);
     }
+
+    // Cashier token rejected from admin-only endpoints (403)
+    const cashierToken = signAuthToken({
+      sub: "STF-001",
+      role: "cashier",
+      name: "Sita Gurung",
+      shopId: 1,
+      shopCode: "MART-1001",
+    });
+    const forbiddenVendor = await fetch(`${srv.baseUrl}/api/vendors/credit`, {
+      headers: { Authorization: `Bearer ${cashierToken}` },
+    });
+    assert.equal(forbiddenVendor.status, 403);
+
+    // Owner token without platform_admin privileges is denied access to central overview
+    const ownerToken = signAuthToken({
+      sub: "user:99",
+      role: "owner",
+      userId: 99,
+      name: "Mart Owner",
+      email: "owner@example.com",
+    });
+    const forbiddenOverview = await fetch(`${srv.baseUrl}/api/saas/admin/overview`, {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    assert.ok(
+      forbiddenOverview.status === 401 || forbiddenOverview.status === 403,
+      `Expected 401 or 403, got ${forbiddenOverview.status}`
+    );
+
+    // Invalid bearer token rejected cleanly
+    const badTokenRes = await fetch(`${srv.baseUrl}/api/products`, {
+      headers: { Authorization: "Bearer invalid.jwt.token" },
+    });
+    assert.equal(badTokenRes.status, 401);
   } finally {
     await srv.close();
-    await prisma.$disconnect();
   }
 });

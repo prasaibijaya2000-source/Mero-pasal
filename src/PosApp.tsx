@@ -6,7 +6,6 @@ import {
   LayoutGrid,
   LogOut,
   Minus,
-  Network,
   PauseCircle,
   Plus,
   QrCode,
@@ -38,7 +37,9 @@ import {
   getLanServerUrl,
   setAuthToken,
   setLanServerUrl,
+  type ShopBillConfig,
 } from "./utils/api";
+import type { EvaluatedSubscription } from "./utils/saasLogic";
 import {
   addProductToCart,
   calculateCartTotals,
@@ -62,6 +63,16 @@ export default function PosApp() {
   const [lanInput, setLanInput] = useState<string>(() => getLanServerUrl());
   const [showLanConfig, setShowLanConfig] = useState(false);
   const [lanConnected, setLanConnected] = useState<boolean | null>(null);
+
+  const [shopCode, setShopCode] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      const param = new URLSearchParams(window.location.search).get("shopCode");
+      if (param) return param.trim().toUpperCase();
+    }
+    return "MART-1001";
+  });
+  const [billConfig, setBillConfig] = useState<ShopBillConfig | null>(null);
+  const [subscription, setSubscription] = useState<EvaluatedSubscription | null>(null);
 
   const [staff, setStaff] = useState<StaffMember | null>(null);
   const [staffDirectory, setStaffDirectory] = useState<StaffMember[]>(STAFF);
@@ -107,24 +118,29 @@ export default function PosApp() {
     };
   }, []);
 
-  const checkLanConnection = useCallback(async (targetUrl?: string) => {
-    try {
-      await api.health(targetUrl);
-      const auth = await api.authStatus(targetUrl);
-      setLanConnected(true);
-      if (auth.staffList.length > 0) {
-        setStaffDirectory(auth.staffList);
+  const checkLanConnection = useCallback(
+    async (targetUrl?: string, targetShopCode?: string) => {
+      try {
+        await api.health(targetUrl);
+        const auth = await api.authStatus(targetShopCode ?? shopCode, targetUrl);
+        setLanConnected(true);
+        setBillConfig(auth.shop);
+        setSubscription(auth.subscription);
+        if (auth.staffList.length > 0) {
+          setStaffDirectory(auth.staffList);
+        }
+        return true;
+      } catch {
+        setLanConnected(false);
+        return false;
       }
-      return true;
-    } catch {
-      setLanConnected(false);
-      return false;
-    }
-  }, []);
+    },
+    [shopCode]
+  );
 
   useEffect(() => {
-    void checkLanConnection(lanUrl);
-  }, [lanUrl, checkLanConnection]);
+    void checkLanConnection(lanUrl, shopCode);
+  }, [lanUrl, shopCode, checkLanConnection]);
 
   const syncFromLanServer = useCallback(async () => {
     try {
@@ -134,7 +150,7 @@ export default function PosApp() {
       setLanConnected(true);
     } catch (err) {
       setLanConnected(false);
-      notify(err instanceof Error ? err.message : "LAN sync error", "error");
+      notify(err instanceof Error ? err.message : "Sync error", "error");
     }
   }, [notify]);
 
@@ -148,7 +164,9 @@ export default function PosApp() {
       setLoginError("");
       setSigningIn(true);
       try {
-        const res = await api.loginStaff(normalized, lanUrl);
+        const res = await api.loginStaff(normalized, shopCode, lanUrl);
+        setBillConfig(res.billConfig);
+        setSubscription(res.subscription);
         setStaff(res.staff);
         setStaffIdInput("");
         notify(`Shift started: ${res.staff.name}`);
@@ -158,7 +176,7 @@ export default function PosApp() {
         setSigningIn(false);
       }
     },
-    [lanUrl, notify]
+    [lanUrl, shopCode, notify]
   );
 
   useEffect(() => {
@@ -313,10 +331,12 @@ export default function PosApp() {
   };
 
   const printNode = useMemo(() => {
-    if (previewBill) return <Receipt bill={previewBill} />;
-    if (showEod && staff) return <EodPrintSlip staff={staff} bills={bills} />;
+    if (previewBill) return <Receipt bill={previewBill} billConfig={billConfig} />;
+    if (showEod && staff) {
+      return <EodPrintSlip staff={staff} bills={bills} billConfig={billConfig} />;
+    }
     return null;
-  }, [previewBill, showEod, staff, bills]);
+  }, [previewBill, showEod, staff, bills, billConfig]);
 
   useEffect(() => {
     if (staff && !showCheckout && !previewBill && !showEod && !showHeld && !showCatalog) {
@@ -396,6 +416,36 @@ export default function PosApp() {
                   </p>
                 </div>
               </div>
+
+              <div className="mb-3">
+                <label
+                  htmlFor="pos-shop-code-input"
+                  className="block text-xs font-semibold text-slate-600 mb-1"
+                >
+                  Shop Code
+                </label>
+                <input
+                  id="pos-shop-code-input"
+                  value={shopCode}
+                  onChange={(e) => setShopCode(e.target.value.toUpperCase())}
+                  placeholder="MART-1001"
+                  className="w-full min-h-[38px] rounded-lg border border-slate-200 focus:border-emerald-600 outline-none px-3 text-sm font-mono uppercase text-slate-900"
+                />
+              </div>
+
+              {subscription && !subscription.isAllowed && (
+                <div
+                  role="alert"
+                  className="mb-3 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 text-xs text-rose-800 space-y-1"
+                >
+                  <div className="font-bold">License / Free Trial Expired</div>
+                  <div>{subscription.accessReason}</div>
+                  <div className="font-semibold text-rose-900">
+                    Renew or apply an Activation Key in the SaaS Licensing Portal for Shop Code{" "}
+                    <span className="font-mono">{shopCode}</span>.
+                  </div>
+                </div>
+              )}
 
               <label
                 htmlFor="staff-id-input"
@@ -491,10 +541,10 @@ export default function PosApp() {
               {showLanConfig ? (
                 <form onSubmit={handleSaveLanUrl} className="flex gap-2">
                   <input
-                    aria-label="Admin LAN server URL"
+                    aria-label="Shared backend API server URL"
                     value={lanInput}
                     onChange={(e) => setLanInput(e.target.value)}
-                    placeholder="http://192.168.1.100:3000"
+                    placeholder="http://192.168.1.100:4000"
                     className="flex-1 min-w-0 min-h-[36px] rounded-lg border border-slate-200 px-2.5 text-xs font-mono text-slate-900 outline-none focus:border-emerald-600"
                   />
                   <button
@@ -505,15 +555,10 @@ export default function PosApp() {
                   </button>
                 </form>
               ) : (
-                <div className="text-[11px] font-mono text-slate-500 truncate">{lanUrl}</div>
+                <div className="text-[11px] font-mono text-slate-500 truncate">
+                  API: {lanUrl}
+                </div>
               )}
-
-              <div className="pt-1 flex justify-between text-xs text-slate-500">
-                <a href="/" className="inline-flex items-center gap-1 font-semibold text-slate-600 hover:text-emerald-700">
-                  <Network className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>LAN App Launcher</span>
-                </a>
-              </div>
             </div>
           </div>
         </div>
@@ -532,7 +577,7 @@ export default function PosApp() {
               {MART.shortCode}
             </div>
             <span className="font-bold text-sm sm:text-base text-slate-900 tracking-tight truncate">
-              {MART.name}
+              {billConfig?.name || MART.name}
             </span>
           </div>
 
@@ -960,7 +1005,11 @@ export default function PosApp() {
       )}
 
       {previewBill && (
-        <ReceiptModal bill={previewBill} onClose={() => setPreviewBill(null)} />
+        <ReceiptModal
+          bill={previewBill}
+          billConfig={billConfig}
+          onClose={() => setPreviewBill(null)}
+        />
       )}
 
       {showEod && (

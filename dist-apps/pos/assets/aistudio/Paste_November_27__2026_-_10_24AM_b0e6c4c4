@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Mart POS — Counter System</title>
+
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+<style>
+  html, body, #root { height: 100%; }
+  body { margin: 0; font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+
+  /* ---------- Thermal print plumbing ---------- */
+  #print-root { display: none; }
+
+  @page { size: 80mm auto; margin: 0; }
+
+  @media print {
+    html, body { background: #fff !important; height: auto !important; }
+    body > *:not(#print-root) { display: none !important; }
+    #print-root { display: block !important; }
+    .receipt { box-shadow: none !important; }
+  }
+
+  /* hide number spinners */
+  input[type=number]::-webkit-outer-spin-button,
+  input[type=number]::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+  input[type=number] { -moz-appearance: textfield; }
+
+  .scrollbar-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+</style>
+</head>
+
+<body>
+  <div id="root"></div>
+  <!-- Print target lives OUTSIDE #root so window.print() can isolate it -->
+  <div id="print-root"></div>
+
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, useMemo } = React;
+
+/* ============================================================
+   MOCK DATA  (replace with API calls later)
+   ============================================================ */
+const MART = {
+  name: "SHREE GANESH MART",
+  address: "Lakeside Rd-6, Pokhara, Nepal",
+  phone: "061-460123",
+  pan: "301234567",
+};
+
+const STAFF = [
+  { id: "STF-001", name: "Sita Sharma",   role: "Cashier" },
+  { id: "STF-002", name: "Ramesh Thapa",  role: "Cashier" },
+  { id: "STF-003", name: "Anita Gurung",  role: "Supervisor" },
+];
+
+const PRODUCTS = [
+  { code: "8901234500011", name: "Wai Wai Noodles 75g",     price: 25,  unit: "pkt", cat: "Snacks" },
+  { code: "8901234500028", name: "Rara Noodles 80g",        price: 30,  unit: "pkt", cat: "Snacks" },
+  { code: "8901234500035", name: "Basmati Rice 1kg",        price: 185, unit: "kg",  cat: "Grocery" },
+  { code: "8901234500042", name: "Sona Mansuli Rice 5kg",   price: 780, unit: "bag", cat: "Grocery" },
+  { code: "8901234500059", name: "Toor Dal 1kg",            price: 215, unit: "kg",  cat: "Grocery" },
+  { code: "8901234500066", name: "Mustard Oil 1L",          price: 320, unit: "ltr", cat: "Grocery" },
+  { code: "8901234500073", name: "Sunflower Oil 1L",        price: 265, unit: "ltr", cat: "Grocery" },
+  { code: "8901234500080", name: "Sugar 1kg",               price: 105, unit: "kg",  cat: "Grocery" },
+  { code: "8901234500097", name: "Iodised Salt 1kg",        price: 25,  unit: "pkt", cat: "Grocery" },
+  { code: "8901234500103", name: "Tokla Tea 200g",          price: 175, unit: "pkt", cat: "Beverage" },
+  { code: "8901234500110", name: "Nescafe Coffee 50g",      price: 290, unit: "jar", cat: "Beverage" },
+  { code: "8901234500127", name: "DDC Milk 500ml",          price: 45,  unit: "pkt", cat: "Dairy" },
+  { code: "8901234500134", name: "Curd 500g",               price: 80,  unit: "cup", cat: "Dairy" },
+  { code: "8901234500141", name: "Good Day Biscuit",        price: 35,  unit: "pkt", cat: "Snacks" },
+  { code: "8901234500158", name: "Kurkure Masala 90g",      price: 40,  unit: "pkt", cat: "Snacks" },
+  { code: "8901234500165", name: "Coca-Cola 500ml",         price: 90,  unit: "btl", cat: "Beverage" },
+  { code: "8901234500172", name: "Mineral Water 1L",        price: 30,  unit: "btl", cat: "Beverage" },
+  { code: "8901234500189", name: "Lifebuoy Soap 100g",      price: 55,  unit: "pc",  cat: "Personal Care" },
+  { code: "8901234500196", name: "Surf Excel 1kg",          price: 320, unit: "pkt", cat: "Household" },
+  { code: "8901234500202", name: "Colgate Toothpaste 100g", price: 145, unit: "pc",  cat: "Personal Care" },
+  { code: "8901234500219", name: "Eggs (per piece)",        price: 20,  unit: "pc",  cat: "Fresh" },
+  { code: "8901234500226", name: "Onion 1kg",               price: 95,  unit: "kg",  cat: "Fresh" },
+  { code: "8901234500233", name: "Potato 1kg",              price: 70,  unit: "kg",  cat: "Fresh" },
+  { code: "8901234500240", name: "Tomato 1kg",              price: 85,  unit: "kg",  cat: "Fresh" },
+  { code: "8901234500257", name: "Banana (per dozen)",      price: 120, unit: "dz",  cat: "Fresh" },
+  { code: "8901234500264", name: "Fresh Bread 400g",        price: 65,  unit: "pc",  cat: "Bakery" },
+  { code: "8901234500271", name: "Matchbox (10 pcs)",       price: 20,  unit: "pkt", cat: "Household" },
+  { code: "8901234500288", name: "Dettol Handwash 200ml",   price: 195, unit: "btl", cat: "Personal Care" },
+];
+
+/* ============================================================
+   HELPERS
+   ============================================================ */
+const LS = {
+  get(key, fallback) {
+    try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) : fallback; }
+    catch { return fallback; }
+  },
+  set(key, value) {
+    try { localStorage.setItem(key, JSON.stringify(value)); } catch {}
+  },
+};
+
+const npr = (n) =>
+  "Rs. " + Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const nprPlain = (n) =>
+  Number(n || 0).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const fmtDate = (iso) =>
+  new Date(iso).toLocaleDateString("en-GB", { day: "2-digit", month: "short", year: "numeric" });
+
+const fmtTime = (iso) =>
+  new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+
+const ymdKey = (d = new Date()) =>
+  `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}`;
+
+/* ============================================================
+   PRINT PORTAL  (renders outside #root so print CSS can isolate it)
+   ============================================================ */
+function PrintPortal({ node }) {
+  const host = document.getElementById("print-root");
+  if (!host || !node) return null;
+  return ReactDOM.createPortal(node, host);
+}
+
+/* ============================================================
+   LOGIN SCREEN  — barcode ID card scan
+   ============================================================ */
+function LoginScreen({ onLogin }) {
+  const [value, setValue] = useState("");
+  const [error, setError] = useState("");
+  const inputRef = useRef(null);
+
+  useEffect(() => { inputRef.current?.focus(); }, []);
+
+  const submit = (e) => {
+    e.preventDefault();
+    const id = value.trim().toUpperCase();
+    if (!id) return;
+    const found = STAFF.find((s) => s.id === id);
+    if (!found) {
+      setError(`No staff found for ID “${id}”.`);
+      setValue("");
+      return;
+    }
+    setError("");
+    onLogin(found);
+  };
+
+  return (
+    <div className="min-h-screen bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-900 flex items-center justify-center p-4">
+      <div className="w-full max-w-md">
+        <div className="text-center mb-6">
+          <div className="inline-grid h-16 w-16 place-items-center rounded-2xl bg-emerald-500 text-2xl font-black text-white shadow-lg mb-3">
+            SG
+          </div>
+          <h1 className="text-2xl font-bold text-white tracking-wide">{MART.name}</h1>
+          <p className="text-slate-300 text-sm mt-1">POS Counter · Pokhara, Nepal</p>
+        </div>
+
+        <form onSubmit={submit} className="bg-white rounded-2xl shadow-2xl p-6">
+          <div className="flex items-center gap-3 mb-5">
+            <div className="h-10 w-10 rounded-xl bg-emerald-50 text-emerald-600 grid place-items-center">
+              <svg viewBox="0 0 24 24" className="h-6 w-6" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M3 5v14M7 5v14M11 5v10M15 5v14M19 5v14" strokeLinecap="round" />
+              </svg>
+            </div>
+            <div>
+              <h2 className="font-bold text-slate-800 leading-tight">Staff Login</h2>
+              <p className="text-xs text-slate-500">Scan your ID card barcode to begin shift</p>
+            </div>
+          </div>
+
+          <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+            Staff ID
+          </label>
+          <input
+            ref={inputRef}
+            value={value}
+            onChange={(e) => { setValue(e.target.value); setError(""); }}
+            placeholder="STF-001"
+            autoComplete="off"
+            spellCheck="false"
+            className="w-full rounded-xl border-2 border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 outline-none px-4 py-3 text-lg font-mono tracking-widest uppercase text-slate-800 placeholder:text-slate-300 transition"
+          />
+
+          {error && (
+            <div className="mt-3 text-sm font-medium text-rose-600 bg-rose-50 border border-rose-100 rounded-lg px-3 py-2">
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            className="mt-5 w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[.99] text-white font-semibold py-3 transition shadow-lg shadow-emerald-600/20"
+          >
+            Start Shift →
+          </button>
+
+          <div className="mt-5 pt-4 border-t border-slate-100">
+            <p className="text-[11px] uppercase tracking-wide text-slate-400 font-semibold mb-2">
+              Demo staff cards
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {STAFF.map((s) => (
+                <button
+                  key={s.id}
+                  type="button"
+                  onClick={() => onLogin(s)}
+                  className="text-xs rounded-lg border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 px-2.5 py-1.5 text-slate-600 transition"
+                >
+                  <span className="font-mono font-semibold">{s.id}</span>
+                  <span className="text-slate-400"> · {s.name.split(" ")[0]}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </form>
+
+        <p className="text-center text-[11px] text-slate-400 mt-4">
+          Barcode scanners work automatically — just scan and the shift starts.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   GENERIC MODAL
+   ============================================================ */
+function Modal({ children, onClose, width = "max-w-lg", z = "z-50" }) {
+  return (
+    <div
+      className={`fixed inset-0 ${z} flex items-center justify-center p-3 sm:p-6 bg-slate-900/60 backdrop-blur-sm`}
+      onClick={onClose}
+    >
+      <div
+        className={`bg-white rounded-2xl shadow-2xl w-full ${width} max-h-[92vh] overflow-auto scrollbar-thin`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   RECEIPT (80mm thermal)
+   ============================================================ */
+function Receipt({ bill }) {
+  const dash = <div style={{ borderTop: "1px dashed #000", margin: "5px 0" }} />;
+  const row = (label, value, bold) => (
+    <div className="flex justify-between" style={{ fontWeight: bold ? 700 : 400 }}>
+      <span>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+
+  return (
+    <div
+      className="receipt bg-white text-black mx-auto"
+      style={{
+        width: "80mm",
+        padding: "5mm 4mm",
+        fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+        fontSize: "11px",
+        lineHeight: 1.4,
+      }}
+    >
+      <div className="text-center">
+        <div style={{ fontSize: "15px", fontWeight: 800, letterSpacing: "1px" }}>{MART.name}</div>
+        <div>{MART.address}</div>
+        <div>Tel: {MART.phone}</div>
+        <div>PAN: {MART.pan}</div>
+      </div>
+
+      {dash}
+      {row("Bill No", bill.billNo)}
+      {row("Date", `${fmtDate(bill.date)} ${fmtTime(bill.date)}`)}
+      {row("Cashier", bill.staffName)}
+      {dash}
+
+      {bill.items.map((it, i) => (
+        <div key={i} style={{ marginBottom: "3px" }}>
+          <div style={{ wordBreak: "break-word" }}>{it.name}</div>
+          <div className="flex justify-between">
+            <span>
+              {it.qty} {it.unit} x {it.price.toFixed(2)}
+            </span>
+            <span>{(it.qty * it.price).toFixed(2)}</span>
+          </div>
+        </div>
+      ))}
+
+      {dash}
+      {row("Subtotal", nprPlain(bill.subtotal))}
+      {bill.discount > 0 && row("Discount", "-" + nprPlain(bill.discount))}
+      <div style={{ borderTop: "1px dashed #000", margin: "5px 0" }} />
+      <div className="flex justify-between" style={{ fontSize: "14px", fontWeight: 800 }}>
+        <span>TOTAL</span>
+        <span>Rs. {nprPlain(bill.total)}</span>
+      </div>
+      {dash}
+      {row("Payment", bill.payment)}
+      {bill.payment === "Cash" && (
+        <>
+          {row("Tendered", nprPlain(bill.tendered))}
+          {row("Change", nprPlain(bill.change))}
+        </>
+      )}
+      {dash}
+
+      <div className="text-center" style={{ marginTop: "4px" }}>
+        <div style={{ fontWeight: 700 }}>Thank you for shopping!</div>
+        <div>Please visit us again 🙏</div>
+        <div style={{ fontSize: "10px", marginTop: "2px" }}>
+          Goods once sold will not be taken back.
+        </div>
+        <div style={{ fontSize: "9px", marginTop: "4px" }}>Powered by MartPOS</div>
+      </div>
+    </div>
+  );
+}
+
+/* ============================================================
+   RECEIPT PREVIEW MODAL
+   ============================================================ */
+function ReceiptModal({ bill, onClose }) {
+  return (
+    <Modal onClose={onClose} width="max-w-md" z="z-[60]">
+      <div className="flex items-center justify-between px-5 py-3 border-b border-slate-100 sticky top-0 bg-white rounded-t-2xl">
+        <div>
+          <h3 className="font-bold text-slate-800">Receipt</h3>
+          <p className="text-xs text-slate-500">{bill.billNo}</p>
+        </div>
+        <button onClick={onClose} className="h-8 w-8 grid place-items-center rounded-lg hover:bg-slate-100 text-slate-500">
+          ✕
+        </button>
+      </div>
+
+      <div className="p-4 bg-slate-100">
+        <div className="shadow-md">
+          <Receipt bill={bill} />
+        </div>
+      </div>
+
+      <div className="p-4 border-t border-slate-100 flex gap-2 sticky bottom-0 bg-white rounded-b-2xl">
+        <button
+          onClick={() => window.print()}
+          className="flex-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 transition"
+        >
+          🖨️ Print Receipt
+        </button>
+        <button
+          onClick={onClose}
+          className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 transition"
+        >
+          New Sale
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ============================================================
+   CHECKOUT MODAL
+   ============================================================ */
+function CheckoutModal({ total, payment, setPayment, onClose, onConfirm }) {
+  const [tendered, setTendered] = useState("");
+  const t = parseFloat(tendered) || 0;
+  const change = t - total;
+  const canConfirm = payment === "QR" || t >= total;
+
+  const quickAmounts = Array.from(new Set([Math.ceil(total), 500, 1000, 2000])).filter((v) => v >= total);
+
+  return (
+    <Modal onClose={onClose} width="max-w-md">
+      <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+        <h3 className="font-bold text-slate-800">Take Payment</h3>
+        <button onClick={onClose} className="h-8 w-8 grid place-items-center rounded-lg hover:bg-slate-100 text-slate-500">
+          ✕
+        </button>
+      </div>
+
+      <div className="p-5 space-y-4">
+        <div className="rounded-xl bg-emerald-50 border border-emerald-100 px-4 py-3 text-center">
+          <p className="text-xs uppercase tracking-wide text-emerald-700 font-semibold">Amount Due</p>
+          <p className="text-3xl font-black text-emerald-700 tabular-nums">{npr(total)}</p>
+        </div>
+
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">Payment Method</p>
+          <div className="grid grid-cols-2 gap-2">
+            {["Cash", "QR"].map((m) => (
+              <button
+                key={m}
+                onClick={() => setPayment(m)}
+                className={`rounded-xl border-2 py-3 font-semibold transition ${
+                  payment === m
+                    ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                    : "border-slate-200 text-slate-600 hover:border-slate-300"
+                }`}
+              >
+                {m === "Cash" ? "💵 Cash" : "📱 QR / Fonepay"}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {payment === "Cash" ? (
+          <div>
+            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 mb-1.5">
+              Cash Received
+            </label>
+            <input
+              type="number"
+              autoFocus
+              value={tendered}
+              onChange={(e) => setTendered(e.target.value)}
+              placeholder="0.00"
+              className="w-full rounded-xl border-2 border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 outline-none px-4 py-3 text-xl font-bold tabular-nums text-slate-800"
+            />
+            <div className="flex flex-wrap gap-2 mt-2">
+              {quickAmounts.map((amt) => (
+                <button
+                  key={amt}
+                  onClick={() => setTendered(String(amt))}
+                  className="text-xs rounded-lg border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 px-2.5 py-1.5 font-semibold text-slate-600 transition"
+                >
+                  {amt === Math.ceil(total) ? `Exact · ${amt}` : amt}
+                </button>
+              ))}
+            </div>
+
+            <div className="mt-3 flex justify-between items-center rounded-xl bg-slate-50 px-4 py-2.5">
+              <span className="text-sm font-semibold text-slate-600">Change to return</span>
+              <span className={`text-lg font-black tabular-nums ${change < 0 ? "text-rose-500" : "text-slate-800"}`}>
+                {npr(Math.max(0, change))}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center">
+            <p className="text-sm font-semibold text-slate-700">Show the counter QR to the customer</p>
+            <p className="text-xs text-slate-500 mt-1">Fonepay / eSewa / Mobile Banking</p>
+          </div>
+        )}
+      </div>
+
+      <div className="px-5 py-4 border-t border-slate-100 flex gap-2">
+        <button onClick={onClose} className="flex-1 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold py-2.5 text-slate-600 transition">
+          Cancel
+        </button>
+        <button
+          disabled={!canConfirm}
+          onClick={() => onConfirm(payment === "Cash" ? t : total)}
+          className="flex-1 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold py-2.5 transition"
+        >
+          Confirm & Print
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ============================================================
+   END-OF-DAY REPORT
+   ============================================================ */
+function EODModal({ staff, bills, onClose, onViewBill }) {
+  const today = new Date().toDateString();
+  const mine = bills.filter(
+    (b) => b.staffId === staff.id && new Date(b.date).toDateString() === today
+  );
+
+  const totalSales = mine.reduce((s, b) => s + b.total, 0);
+  const cashTotal = mine.filter((b) => b.payment === "Cash").reduce((s, b) => s + b.total, 0);
+  const qrTotal = mine.filter((b) => b.payment === "QR").reduce((s, b) => s + b.total, 0);
+  const itemsSold = mine.reduce((s, b) => s + b.items.reduce((x, i) => x + i.qty, 0), 0);
+  const avgBill = mine.length ? totalSales / mine.length : 0;
+
+  const Stat = ({ label, value, accent }) => (
+    <div className="rounded-xl border border-slate-200 bg-white px-3 py-3">
+      <p className="text-[11px] uppercase tracking-wide text-slate-500 font-semibold">{label}</p>
+      <p className={`text-lg font-black tabular-nums mt-0.5 ${accent || "text-slate-800"}`}>{value}</p>
+    </div>
+  );
+
+  return (
+    <Modal onClose={onClose} width="max-w-2xl">
+      <div className="px-5 py-4 border-b border-slate-100 flex items-start justify-between sticky top-0 bg-white z-10 rounded-t-2xl">
+        <div>
+          <h3 className="font-bold text-slate-800">End of Day — Sales Report</h3>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {staff.name} · {staff.role} · {new Date().toLocaleDateString("en-GB", { day: "2-digit", month: "long", year: "numeric" })}
+          </p>
+        </div>
+        <button onClick={onClose} className="h-8 w-8 grid place-items-center rounded-lg hover:bg-slate-100 text-slate-500">
+          ✕
+        </button>
+      </div>
+
+      <div className="p-5 space-y-4">
+        <div className="rounded-2xl bg-slate-900 text-white px-5 py-4">
+          <p className="text-xs uppercase tracking-widest text-slate-400 font-semibold">Total Collected</p>
+          <p className="text-3xl font-black tabular-nums mt-1">{npr(totalSales)}</p>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <Stat label="Transactions" value={mine.length} />
+          <Stat label="Items Sold" value={itemsSold} />
+          <Stat label="Cash" value={nprPlain(cashTotal)} accent="text-emerald-600" />
+          <Stat label="QR / Digital" value={nprPlain(qrTotal)} accent="text-indigo-600" />
+        </div>
+
+        <div className="rounded-xl bg-slate-50 border border-slate-200 px-4 py-2.5 flex justify-between text-sm">
+          <span className="font-semibold text-slate-600">Average bill value</span>
+          <span className="font-bold text-slate-800 tabular-nums">{npr(avgBill)}</span>
+        </div>
+
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 mb-2">
+            Bills processed this shift
+          </p>
+          {mine.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-300 py-10 text-center text-sm text-slate-400">
+              No transactions yet today.
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200 overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
+                  <tr>
+                    <th className="text-left px-3 py-2 font-semibold">Bill No</th>
+                    <th className="text-left px-3 py-2 font-semibold">Time</th>
+                    <th className="text-center px-3 py-2 font-semibold">Items</th>
+                    <th className="text-left px-3 py-2 font-semibold">Payment</th>
+                    <th className="text-right px-3 py-2 font-semibold">Total</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {mine.map((b) => (
+                    <tr
+                      key={b.billNo}
+                      onClick={() => onViewBill(b)}
+                      className="hover:bg-emerald-50/60 cursor-pointer transition"
+                    >
+                      <td className="px-3 py-2 font-mono text-xs font-semibold text-slate-700">{b.billNo}</td>
+                      <td className="px-3 py-2 text-slate-500">{fmtTime(b.date)}</td>
+                      <td className="px-3 py-2 text-center text-slate-600">
+                        {b.items.reduce((x, i) => x + i.qty, 0)}
+                      </td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${
+                            b.payment === "Cash"
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-indigo-100 text-indigo-700"
+                          }`}
+                        >
+                          {b.payment}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-right font-semibold tabular-nums text-slate-800">
+                        {nprPlain(b.total)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="px-5 py-4 border-t border-slate-100 flex gap-2 sticky bottom-0 bg-white rounded-b-2xl">
+        <button
+          onClick={() => window.print()}
+          className="flex-1 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold py-2.5 text-slate-700 transition"
+        >
+          🖨️ Print Report
+        </button>
+        <button onClick={onClose} className="flex-1 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-semibold py-2.5 transition">
+          Close
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+/* ============================================================
+   EOD PRINT LAYOUT
+   ============================================================ */
+function EODPrint({ staff, bills }) {
+  const today = new Date().toDateString();
+  const mine = bills.filter(
+    (b) => b.staffId === staff.id && new Date(b.date).toDateString() === today
+  );
+  const total = mine.reduce((s, b) => s + b.total, 0);
+  const cash = mine.filter((b) => b.payment === "Cash").reduce((s, b) => s + b.total, 0);
+  const qr = total - cash;
+
+  const row = (l, v, bold) => (
+    <div className="flex justify-between" style={{ fontWeight: bold ? 700 : 400 }}>
+      <span>{l}</span>
+      <span>{v}</span>
+    </div>
+  );
+  const dash = <div style={{ borderTop: "1px dashed #000", margin: "5px 0" }} />;
+
+  return (
+    <div
+      className="receipt bg-white text-black mx-auto"
+      style={{ width: "80mm", padding: "5mm 4mm", fontFamily: "ui-monospace, monospace", fontSize: "11px", lineHeight: 1.4 }}
+    >
+      <div className="text-center">
+        <div style={{ fontSize: "14px", fontWeight: 800 }}>{MART.name}</div>
+        <div style={{ fontWeight: 700 }}>EOD SALES REPORT</div>
+        <div>{new Date().toLocaleString("en-GB")}</div>
+      </div>
+      {dash}
+      {row("Staff", staff.name)}
+      {row("Staff ID", staff.id)}
+      {dash}
+      {row("Transactions", mine.length)}
+      {row("Cash", nprPlain(cash))}
+      {row("QR / Digital", nprPlain(qr))}
+      {dash}
+      {row("TOTAL COLLECTED", "Rs. " + nprPlain(total), true)}
+      {dash}
+      {mine.map((b) => (
+        <div key={b.billNo} className="flex justify-between">
+          <span>{b.billNo.slice(-4)} {fmtTime(b.date)}</span>
+          <span>{nprPlain(b.total)}</span>
+        </div>
+      ))}
+      {dash}
+      <div className="text-center">Signature: ________________</div>
+    </div>
+  );
+}
+
+/* ============================================================
+   MAIN APP
+   ============================================================ */
+function App() {
+  const [staff, setStaff] = useState(() => LS.get("pos.staff", null));
+  const [bills, setBills] = useState(() => LS.get("pos.bills", []));
+
+  const [cart, setCart] = useState([]);
+  const [scan, setScan] = useState("");
+  const [discountInput, setDiscountInput] = useState("");
+  const [payment, setPayment] = useState("Cash");
+
+  const [toast, setToast] = useState(null);
+  const [showCheckout, setShowCheckout] = useState(false);
+  const [previewBill, setPreviewBill] = useState(null);
+  const [showEOD, setShowEOD] = useState(false);
+  const [printNode, setPrintNode] = useState(null);
+
+  const scanRef = useRef(null);
+  const toastTimer = useRef(null);
+
+  /* ---------- persistence ---------- */
+  useEffect(() => { LS.set("pos.bills", bills); }, [bills]);
+  useEffect(() => { LS.set("pos.staff", staff); }, [staff]);
+
+  /* ---------- toast ---------- */
+  const notify = (msg, type = "ok") => {
+    setToast({ msg, type });
+    clearTimeout(toastTimer.current);
+    toastTimer.current = setTimeout(() => setToast(null), 1800);
+  };
+
+  /* ---------- derived ---------- */
+  const suggestions = useMemo(() => {
+    const q = scan.trim().toLowerCase();
+    if (!q) return [];
+    return PRODUCTS.filter(
+      (p) => p.code.includes(q) || p.name.toLowerCase().includes(q)
+    ).slice(0, 6);
+  }, [scan]);
+
+  const subtotal = cart.reduce((s, i) => s + i.price * i.qty, 0);
+  const discount = Math.min(Math.max(0, parseFloat(discountInput) || 0), subtotal);
+  const grandTotal = subtotal - discount;
+  const itemCount = cart.reduce((s, i) => s + i.qty, 0);
+
+  /* ---------- cart ops ---------- */
+  const addProduct = (p) => {
+    setCart((prev) => {
+      const idx = prev.findIndex((x) => x.code === p.code);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = { ...next[idx], qty: next[idx].qty + 1 };
+        return next;
+      }
+      return [...prev, { code: p.code, name: p.name, price: p.price, unit: p.unit, qty: 1 }];
+    });
+    notify(`${p.name} added`);
+    scanRef.current?.focus();
+  };
+
+  const incQty = (code) =>
+    setCart((prev) => prev.map((i) => (i.code === code ? { ...i, qty: i.qty + 1 } : i)));
+
+  const decQty = (code) =>
+    setCart((prev) =>
+      prev
+        .map((i) => (i.code === code ? { ...i, qty: i.qty - 1 } : i))
+        .filter((i) => i.qty > 0)
+    );
+
+  const removeItem = (code) => setCart((prev) => prev.filter((i) => i.code !== code));
+
+  /* ---------- scan / search submit ---------- */
+  const handleScanSubmit = (e) => {
+    e.preventDefault();
+    const q = scan.trim();
+    if (!q) return;
+
+    const exact = PRODUCTS.find((p) => p.code === q);
+    const byName = PRODUCTS.find((p) => p.name.toLowerCase() === q.toLowerCase());
+    const match = exact || byName || suggestions[0];
+
+    if (!match) {
+      notify(`Product not found: ${q}`, "error");
+      setScan("");
+      return;
+    }
+    addProduct(match);
+    setScan("");
+  };
+
+  /* ---------- checkout ---------- */
+  const createBill = (tendered) => {
+    const now = new Date();
+    const key = ymdKey(now);
+    const todayCount = bills.filter((b) => b.billNo.startsWith(`INV-${key}-`)).length;
+
+    const bill = {
+      billNo: `INV-${key}-${String(todayCount + 1).padStart(4, "0")}`,
+      date: now.toISOString(),
+      staffId: staff.id,
+      staffName: staff.name,
+      items: cart.map((i) => ({ ...i })),
+      subtotal,
+      discount,
+      total: grandTotal,
+      payment,
+      tendered: payment === "Cash" ? tendered : grandTotal,
+      change: payment === "Cash" ? Math.max(0, tendered - grandTotal) : 0,
+    };
+
+    setBills((prev) => [bill, ...prev]);
+    setCart([]);
+    setDiscountInput("");
+    setShowCheckout(false);
+    setPreviewBill(bill);
+    notify(`Bill ${bill.billNo} completed`);
+  };
+
+  const logout = () => {
+    setStaff(null);
+    setCart([]);
+    setDiscountInput("");
+    setScan("");
+    setPayment("Cash");
+  };
+
+  /* ---------- print target sync ---------- */
+  useEffect(() => {
+    if (previewBill) setPrintNode(<Receipt bill={previewBill} />);
+    else if (showEOD && staff) setPrintNode(<EODPrint staff={staff} bills={bills} />);
+    else setPrintNode(null);
+  }, [previewBill, showEOD, bills, staff]);
+
+  /* ---------- focus management ---------- */
+  useEffect(() => {
+    if (staff && !showCheckout && !previewBill && !showEOD) scanRef.current?.focus();
+  }, [staff, showCheckout, previewBill, showEOD]);
+
+  /* ---------- keyboard shortcuts ---------- */
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key === "F1") { e.preventDefault(); scanRef.current?.focus(); }
+      else if (e.key === "F2") { e.preventDefault(); if (cart.length && !showCheckout) setShowCheckout(true); }
+      else if (e.key === "F4") { e.preventDefault(); setShowEOD(true); }
+      else if (e.key === "Escape") {
+        setShowCheckout(false);
+        setPreviewBill(null);
+        setShowEOD(false);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [cart.length, showCheckout]);
+
+  /* ---------- LOGIN GATE ---------- */
+  if (!staff) {
+    return (
+      <>
+        <LoginScreen onLogin={(s) => { setStaff(s); notify(`Welcome, ${s.name.split(" ")[0]}!`); }} />
+        <PrintPortal node={printNode} />
+      </>
+    );
+  }
+
+  /* ---------- DASHBOARD ---------- */
+  return (
+    <div className="min-h-screen bg-slate-100 flex flex-col">
+      {/* ===== Header ===== */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-30">
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 py-2.5 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="h-10 w-10 shrink-0 rounded-xl bg-emerald-600 text-white grid place-items-center font-black">
+              SG
+            </div>
+            <div className="min-w-0">
+              <div className="font-bold text-slate-800 leading-tight truncate">{MART.name}</div>
+              <div className="text-[11px] text-slate-500">POS Counter · Pokhara</div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:block text-right mr-1">
+              <div className="text-sm font-semibold text-slate-800 leading-tight">{staff.name}</div>
+              <div className="text-[11px] text-slate-500">
+                {staff.role} · <span className="font-mono">{staff.id}</span>
+              </div>
+            </div>
+            <button
+              onClick={() => setShowEOD(true)}
+              className="rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold px-3 py-2 transition"
+            >
+              📊 <span className="hidden sm:inline">EOD Report</span>
+            </button>
+            <button
+              onClick={logout}
+              className="rounded-xl border border-slate-200 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-600 text-slate-600 text-sm font-semibold px-3 py-2 transition"
+            >
+              Logout
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* ===== Main ===== */}
+      <main className="flex-1 w-full max-w-7xl mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4 items-start">
+
+        {/* ---------- Left: scan + cart ---------- */}
+        <section className="lg:col-span-2 flex flex-col gap-3 sm:gap-4">
+
+          {/* Scan panel */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-3 sm:p-4">
+            <div className="flex items-center justify-between mb-2">
+              <label className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                Scan barcode / search product
+              </label>
+              <span className="text-[11px] text-slate-400 font-mono hidden sm:inline">F1 to focus</span>
+            </div>
+
+            <form onSubmit={handleScanSubmit} className="relative">
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <span className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400">
+                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M3 5v14M7 5v14M11 5v10M15 5v14M19 5v14" strokeLinecap="round" />
+                    </svg>
+                  </span>
+                  <input
+                    ref={scanRef}
+                    value={scan}
+                    onChange={(e) => setScan(e.target.value)}
+                    placeholder="Scan barcode or type product name…"
+                    autoComplete="off"
+                    spellCheck="false"
+                    className="w-full rounded-xl border-2 border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 outline-none pl-10 pr-3 py-3 text-slate-800 placeholder:text-slate-400 transition"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-95 text-white font-semibold px-5 transition"
+                >
+                  Add
+                </button>
+              </div>
+
+              {/* Live suggestions */}
+              {scan.trim() && suggestions.length > 0 && (
+                <div className="absolute z-20 left-0 right-0 top-full mt-1.5 bg-white rounded-xl border border-slate-200 shadow-xl overflow-hidden">
+                  {suggestions.map((p) => (
+                    <button
+                      key={p.code}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => { addProduct(p); setScan(""); }}
+                      className="w-full flex items-center justify-between gap-3 px-3 py-2.5 hover:bg-emerald-50 text-left transition border-b border-slate-50 last:border-0"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-800 truncate">{p.name}</div>
+                        <div className="text-[11px] text-slate-400 font-mono">{p.code} · {p.cat}</div>
+                      </div>
+                      <div className="text-sm font-bold text-emerald-600 tabular-nums shrink-0">
+                        {npr(p.price)}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </form>
+          </div>
+
+          {/* Cart */}
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+            <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+              <h2 className="font-bold text-slate-800">
+                Current Bill
+                <span className="ml-2 text-xs font-semibold rounded-full bg-emerald-100 text-emerald-700 px-2 py-0.5">
+                  {itemCount} item{itemCount !== 1 ? "s" : ""}
+                </span>
+              </h2>
+              {cart.length > 0 && (
+                <button
+                  onClick={() => { setCart([]); setDiscountInput(""); }}
+                  className="text-xs font-semibold text-rose-500 hover:text-rose-600 hover:bg-rose-50 rounded-lg px-2 py-1 transition"
+                >
+                  Clear all
+                </button>
+              )}
+            </div>
+
+            {cart.length === 0 ? (
+              <div className="py-16 text-center">
+                <div className="text-4xl mb-2">🛒</div>
+                <p className="text-sm font-semibold text-slate-500">Cart is empty</p>
+                <p className="text-xs text-slate-400 mt-1">Scan a barcode or search for a product to begin</p>
+              </div>
+            ) : (
+              <div className="overflow-auto scrollbar-thin max-h-[46vh]">
+                <table className="w-full text-sm">
+                  <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500 sticky top-0 z-10">
+                    <tr>
+                      <th className="text-left px-4 py-2 font-semibold">Item</th>
+                      <th className="text-right px-2 py-2 font-semibold">Rate</th>
+                      <th className="text-center px-2 py-2 font-semibold">Qty</th>
+                      <th className="text-right px-2 py-2 font-semibold">Total</th>
+                      <th className="px-2 py-2"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {cart.map((it) => (
+                      <tr key={it.code} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-2.5">
+                          <div className="font-semibold text-slate-800 leading-tight">{it.name}</div>
+                          <div className="text-[11px] text-slate-400 font-mono">{it.code}</div>
+                        </td>
+                        <td className="px-2 py-2.5 text-right text-slate-600 tabular-nums whitespace-nowrap">
+                          {nprPlain(it.price)}
+                        </td>
+                        <td className="px-2 py-2.5">
+                          <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white overflow-hidden">
+                            <button
+                              onClick={() => decQty(it.code)}
+                              className="h-7 w-7 grid place-items-center text-slate-600 hover:bg-slate-100 transition"
+                            >−</button>
+                            <span className="w-8 text-center text-sm font-bold tabular-nums text-slate-800">
+                              {it.qty}
+                            </span>
+                            <button
+                              onClick={() => incQty(it.code)}
+                              className="h-7 w-7 grid place-items-center text-slate-600 hover:bg-slate-100 transition"
+                            >+</button>
+                          </div>
+                        </td>
+                        <td className="px-2 py-2.5 text-right font-bold text-slate-800 tabular-nums whitespace-nowrap">
+                          {nprPlain(it.qty * it.price)}
+                        </td>
+                        <td className="px-2 py-2.5 text-right">
+                          <button
+                            onClick={() => removeItem(it.code)}
+                            className="h-7 w-7 grid place-items-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition"
+                            title="Remove item"
+                          >
+                            ✕
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* ---------- Right: summary ---------- */}
+        <aside className="lg:sticky lg:top-[68px]">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 flex flex-col gap-3">
+            <h2 className="font-bold text-slate-800">Bill Summary</h2>
+
+            <div className="space-y-1.5 text-sm">
+              <div className="flex justify-between text-slate-600">
+                <span>Subtotal</span>
+                <span className="font-semibold tabular-nums text-slate-800">{npr(subtotal)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Items</span>
+                <span className="font-semibold tabular-nums text-slate-800">{itemCount}</span>
+              </div>
+            </div>
+
+            {/* Discount */}
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1">
+                Discount (Rs.)
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="number"
+                  min="0"
+                  value={discountInput}
+                  onChange={(e) => setDiscountInput(e.target.value)}
+                  placeholder="0"
+                  className="flex-1 rounded-lg border-2 border-slate-200 focus:border-emerald-500 focus:ring-4 focus:ring-emerald-100 outline-none px-3 py-2 text-sm font-semibold tabular-nums text-slate-800"
+                />
+                {[5, 10].map((p) => (
+                  <button
+                    key={p}
+                    onClick={() => setDiscountInput(String(Math.round((subtotal * p) / 100)))}
+                    className="rounded-lg border border-slate-200 hover:border-emerald-400 hover:bg-emerald-50 px-2.5 text-xs font-semibold text-slate-600 transition"
+                  >
+                    {p}%
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="border-t border-dashed border-slate-200" />
+
+            <div className="flex items-end justify-between">
+              <span className="text-sm font-bold uppercase tracking-wide text-slate-500">Grand Total</span>
+              <span className="text-2xl font-black text-emerald-600 tabular-nums leading-none">
+                {npr(grandTotal)}
+              </span>
+            </div>
+
+            {/* Payment method */}
+            <div>
+              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500 mb-1.5">
+                Payment Method
+              </p>
+              <div className="grid grid-cols-2 gap-2">
+                {["Cash", "QR"].map((m) => (
+                  <button
+                    key={m}
+                    onClick={() => setPayment(m)}
+                    className={`rounded-xl border-2 py-2 text-sm font-semibold transition ${
+                      payment === m
+                        ? "border-emerald-500 bg-emerald-50 text-emerald-700"
+                        : "border-slate-200 text-slate-600 hover:border-slate-300"
+                    }`}
+                  >
+                    {m === "Cash" ? "💵 Cash" : "📱 QR"}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              disabled={cart.length === 0}
+              onClick={() => setShowCheckout(true)}
+              className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[.99] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold py-3.5 shadow-lg shadow-emerald-600/20 transition"
+            >
+              Checkout & Print · F2
+            </button>
+
+            <div className="rounded-xl bg-slate-50 border border-slate-100 px-3 py-2">
+              <p className="text-[10px] uppercase tracking-wide font-semibold text-slate-400 mb-1">
+                Shortcuts
+              </p>
+              <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-500 font-mono">
+                <span>F1 Scan</span>
+                <span>F2 Checkout</span>
+                <span>F4 EOD</span>
+                <span>Esc Close</span>
+              </div>
+            </div>
+          </div>
+        </aside>
+      </main>
+
+      {/* ===== Modals ===== */}
+      {showCheckout && (
+        <CheckoutModal
+          total={grandTotal}
+          payment={payment}
+          setPayment={setPayment}
+          onClose={() => setShowCheckout(false)}
+          onConfirm={createBill}
+        />
+      )}
+
+      {previewBill && (
+        <ReceiptModal bill={previewBill} onClose={() => setPreviewBill(null)} />
+      )}
+
+      {showEOD && (
+        <EODModal
+          staff={staff}
+          bills={bills}
+          onClose={() => setShowEOD(false)}
+          onViewBill={(b) => setPreviewBill(b)}
+        />
+      )}
+
+      {/* ===== Toast ===== */}
+      {toast && (
+        <div className="fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] pointer-events-none">
+          <div
+            className={`rounded-xl px-4 py-2.5 text-sm font-semibold shadow-xl text-white ${
+              toast.type === "error" ? "bg-rose-600" : "bg-slate-900"
+            }`}
+          >
+            {toast.msg}
+          </div>
+        </div>
+      )}
+
+      {/* ===== Print layer ===== */}
+      <PrintPortal node={printNode} />
+    </div>
+  );
+}
+
+/* ============================================================
+   BOOTSTRAP
+   ============================================================ */
+ReactDOM.createRoot(document.getElementById("root")).render(<App />);
+</script>
+</body>
+</html>

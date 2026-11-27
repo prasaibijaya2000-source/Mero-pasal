@@ -2,6 +2,7 @@ import React from "react";
 import ReactDOM from "react-dom";
 import { MART } from "../data/martData";
 import type { Bill, StaffMember } from "../types/pos";
+import { isSafeDisplayImageUrl, type ShopBillConfig } from "../utils/api";
 import { computeEodSummary, formatDate, formatNprPlain, formatTime } from "../utils/posMath";
 
 interface PrintPortalProps {
@@ -16,10 +17,18 @@ export function PrintPortal({ node }: PrintPortalProps) {
 
 interface ReceiptProps {
   bill: Bill;
+  billConfig?: ShopBillConfig | null;
 }
 
-export function Receipt({ bill }: ReceiptProps) {
+export function Receipt({ bill, billConfig }: ReceiptProps) {
   const dash = <div className="border-t border-dashed border-black my-1.5" />;
+  const shopName = billConfig?.name || MART.name;
+  const shopAddress = billConfig?.address || MART.address;
+  const shopPhone = billConfig?.phone || MART.phone;
+  const shopCr = billConfig?.crNumber || MART.pan;
+  const footerText =
+    billConfig?.billFooter || "Goods once sold will not be taken back.";
+  const showLogo = isSafeDisplayImageUrl(billConfig?.logoUrl);
 
   return (
     <div
@@ -32,10 +41,17 @@ export function Receipt({ bill }: ReceiptProps) {
       }}
     >
       <div className="text-center">
-        <div className="text-[15px] font-extrabold tracking-wide">{MART.name}</div>
-        <div>{MART.address}</div>
-        <div>Tel: {MART.phone}</div>
-        <div>PAN: {MART.pan}</div>
+        {showLogo && billConfig?.logoUrl && (
+          <img
+            src={billConfig.logoUrl}
+            alt={`${shopName} logo`}
+            className="h-10 w-auto max-w-[44mm] object-contain mx-auto mb-1"
+          />
+        )}
+        <div className="text-[15px] font-extrabold tracking-wide">{shopName}</div>
+        <div>{shopAddress}</div>
+        <div>Tel: {shopPhone}</div>
+        <div>PAN / CR: {shopCr}</div>
       </div>
 
       {dash}
@@ -104,10 +120,7 @@ export function Receipt({ bill }: ReceiptProps) {
 
       <div className="text-center mt-1">
         <div className="font-bold">Thank you for shopping!</div>
-        <div>Please visit us again</div>
-        <div className="text-[10px] mt-0.5">
-          Goods once sold will not be taken back.
-        </div>
+        <div className="text-[10px] mt-0.5">{footerText}</div>
       </div>
     </div>
   );
@@ -116,11 +129,13 @@ export function Receipt({ bill }: ReceiptProps) {
 interface EodPrintSlipProps {
   staff: StaffMember;
   bills: Bill[];
+  billConfig?: ShopBillConfig | null;
 }
 
-export function EodPrintSlip({ staff, bills }: EodPrintSlipProps) {
+export function EodPrintSlip({ staff, bills, billConfig }: EodPrintSlipProps) {
   const summary = computeEodSummary(bills, staff.id);
   const dash = <div className="border-t border-dashed border-black my-1.5" />;
+  const shopName = billConfig?.name || MART.name;
 
   return (
     <div
@@ -133,7 +148,7 @@ export function EodPrintSlip({ staff, bills }: EodPrintSlipProps) {
       }}
     >
       <div className="text-center">
-        <div className="text-[14px] font-extrabold">{MART.name}</div>
+        <div className="text-[14px] font-extrabold">{shopName}</div>
         <div className="font-bold">EOD SALES REPORT</div>
         <div>{new Date().toLocaleString("en-GB")}</div>
       </div>

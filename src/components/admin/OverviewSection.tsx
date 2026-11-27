@@ -353,7 +353,7 @@ export function OverviewSection({
                   <div className="text-xs text-slate-500">
                     {backupStatus?.logs?.[0]
                       ? `Last backup: ${backupStatus.logs[0].filename} (${backupStatus.logs[0].status})`
-                      : "Save a local SQLite snapshot on this server computer."}
+                      : "Save a point-in-time snapshot archive from this server."}
                   </div>
                   <button
                     type="button"
@@ -362,7 +362,7 @@ export function OverviewSection({
                     className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white px-3 text-xs font-semibold transition whitespace-nowrap disabled:opacity-50"
                   >
                     <HardDriveDownload className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{busyBackup ? "Backing up…" : "Backup Database"}</span>
+                    <span>{busyBackup ? "Backing up…" : "Backup Snapshot"}</span>
                   </button>
                 </div>
               )}

@@ -3,10 +3,10 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
-  Network,
   Package,
   RotateCcw,
   ShoppingBag,
+  Store,
   Users,
   Wallet,
   X,
@@ -45,6 +45,7 @@ import { VendorsSection } from "./VendorsSection";
 
 interface AdminDashboardProps {
   admin: AdminUser;
+  shopCode?: string;
   inventory: InventoryProduct[];
   bills: Bill[];
   vendors: Vendor[];
@@ -118,6 +119,7 @@ const NAV_ITEMS: Array<{
 
 export function AdminDashboard({
   admin,
+  shopCode,
   inventory,
   bills,
   vendors,
@@ -209,13 +211,12 @@ export function AdminDashboard({
       </nav>
 
       <div className="p-3 border-t border-slate-800 space-y-1.5 shrink-0">
-        <a
-          href="/"
-          className="w-full min-h-[40px] flex items-center gap-2.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-100 px-3 py-2 text-xs font-semibold transition"
-        >
-          <Network className="h-4 w-4 text-emerald-400 shrink-0" aria-hidden="true" />
-          <span>LAN App Launcher</span>
-        </a>
+        {shopCode && (
+          <div className="w-full flex items-center gap-2 rounded-lg bg-slate-800 text-slate-200 px-3 py-2 text-xs font-mono">
+            <Store className="h-3.5 w-3.5 text-emerald-400 shrink-0" aria-hidden="true" />
+            <span className="truncate">Shop: {shopCode}</span>
+          </div>
+        )}
         <button
           type="button"
           onClick={onLogout}
@@ -277,13 +278,11 @@ export function AdminDashboard({
               <span aria-hidden="true">·</span>
               <span>{admin.role}</span>
             </div>
-            <a
-              href="/"
-              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-slate-200 hover:border-emerald-500 hover:bg-emerald-50 text-slate-700 text-xs font-semibold px-3 py-1.5 transition whitespace-nowrap"
-            >
-              <Network className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-              <span className="hidden sm:inline">LAN Apps</span>
-            </a>
+            {shopCode && (
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 text-xs font-mono font-semibold px-2.5 py-1.5 whitespace-nowrap">
+                {shopCode}
+              </span>
+            )}
             <button
               type="button"
               onClick={onLogout}

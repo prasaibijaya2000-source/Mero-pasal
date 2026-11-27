@@ -39,6 +39,7 @@ export default defineConfig(() => {
           main: path.resolve(__dirname, 'index.html'),
           admin: path.resolve(__dirname, 'admin.html'),
           pos: path.resolve(__dirname, 'pos.html'),
+          saas: path.resolve(__dirname, 'saas.html'),
         },
       },
     },
