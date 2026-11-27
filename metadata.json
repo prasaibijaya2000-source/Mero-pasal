@@ -1,0 +1,6 @@
+{
+  "name": "Shree Ganesh Mart — POS Counter",
+  "description": "Fast barcode-driven retail point-of-sale counter system with 80mm thermal receipt printing, cash and QR checkout, held bills, and end-of-day shift reports.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
